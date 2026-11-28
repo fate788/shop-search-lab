@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#faf8f2">
+  <meta name="description" content="搜索桌面用品，比较两种商品搜索排序在同一组查询上的效果。">
+  <title>桌面商店 · 商品搜索实验台</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="module" src="./app.mjs"></script>
+</head>
+<body>
+  <a class="skip-link" href="#app">跳到内容</a>
+  <header class="site-header">
+    <div class="wrap header-inner">
+      <a class="identity" href="#shop"><span class="brand-mark" aria-hidden="true"></span><span id="identity-title">桌面商店</span></a>
+      <nav class="mode-nav" aria-label="工作区">
+        <a href="#shop" data-mode="shop" aria-current="page">商品搜索</a>
+        <a href="#evaluation" data-mode="evaluation">排序评测<span aria-hidden="true">↗</span></a>
+      </nav>
+    </div>
+  </header>
+  <main id="app" class="wrap" tabindex="-1"><p class="loading" role="status">正在载入商品目录…</p></main>
+  <footer class="site-footer"><div class="wrap"><a href="#shop" class="footer-name">桌面商店</a><p>演示商品与相关性标注</p></div></footer>
+  <dialog class="product-dialog" id="product-dialog" aria-labelledby="product-title"></dialog>
+  <noscript><p class="wrap loading">请启用 JavaScript，使用商品搜索和排序评测。</p></noscript>
+</body>
+</html>
