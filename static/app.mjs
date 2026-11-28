@@ -1,8 +1,11 @@
 import { products, categories, benchmark } from "../catalog.mjs";
 import { search, evaluate } from "../engine.mjs";
+import { merchandise } from "./merchandising.mjs";
 
 const app = document.querySelector("#app");
 const dialog = document.querySelector("#product-dialog");
+const comparisonDialog = document.querySelector("#comparison-dialog");
+const comparisonTray = document.querySelector("#compare-tray");
 const catalog = new Map(products.map(product => [product.id, product]));
 const categoryNames = new Map(categories.map(category => [category.id, category.label]));
 const formatMoney = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
@@ -12,8 +15,16 @@ const grades = ["未标注", "部分相关", "相关", "高度相关"];
 const outcomes = { all: "全部", improved: "提升", declined: "下降", unchanged: "持平", unjudged: "无标注", "more-unrelated": "多出未标注" };
 const preferredQueries = ["屏幕挂灯", "氮化镓", "鼠标垫", "笔记本支架"];
 const featured = ["felt-mat", "k75", "gan65-dual", "basic-desk-lamp"];
+const illustratedSkus = new Set([
+  "KB-201", "KB-202", "KB-203", "KB-206", "KB-208", "KB-209", "KB-214",
+  "DS-101", "DS-102", "DS-103", "DS-104", "DS-105", "DS-106", "DS-107", "DS-108", "DS-109", "DS-110", "DS-111", "DS-113", "DS-114",
+  "PW-201", "PW-202", "PW-203", "PW-211", "PW-212", "LT-301", "LT-302", "LT-303", "LT-304", "LT-305", "LT-306", "LT-307"
+]);
+const pageSize = 12;
+const compareLimit = 3;
+const selected = new Set();
 const reports = new Map();
-const shop = { query: "", category: "", available: false, price: 0, sort: "relevance" };
+const shop = { query: "", category: "", available: false, price: 0, sort: "relevance", shown: pageSize };
 const lab = { selected: "", outcome: "all", expandAliases: true };
 let mode = "shop";
 let dialogTrigger;
@@ -34,9 +45,10 @@ function price(value) {
   return `<span class="currency">¥</span>${formatMoney.format(value)}`;
 }
 function photo(product) {
-  return /^[a-z-]+$/u.test(product.photo || "")
-    ? `<img src="./media/${product.photo}.webp" alt="" width="600" height="450" decoding="async">`
-    : `<span class="photo-placeholder" aria-hidden="true">${escape(categoryNames.get(product.category))}</span>`;
+  const specific = illustratedSkus.has(product.sku);
+  const file = specific ? product.sku.toLowerCase() : product.photo;
+  if (!/^[a-z][a-z0-9-]*$/u.test(file || "")) return `<span class="photo-placeholder" aria-hidden="true">${escape(categoryNames.get(product.category))}</span>`;
+  return `<img src="./media/${file}.webp" alt="" width="310" height="310" decoding="async">${specific ? "" : '<small class="image-note">品类示意</small>'}`;
 }
 function report() {
   if (!reports.has(lab.expandAliases)) reports.set(lab.expandAliases, evaluate(products, benchmark, { k: 5, expandAliases: lab.expandAliases }));
@@ -77,6 +89,7 @@ function syncHeader() {
   const home = routeLink("shop");
   document.querySelector(".identity").href = home;
   document.querySelector(".footer-name").href = home;
+  document.querySelector("#footer-note").textContent = isLab ? "评测查询与相关性标注为演示样例" : "示例商品、价格与库存 · 商品图片为示意";
   for (const link of document.querySelectorAll(".mode-nav [data-mode]")) {
     link.href = routeLink(link.dataset.mode);
     if (link.dataset.mode === mode) link.setAttribute("aria-current", "page");
@@ -95,7 +108,7 @@ function readRoute() {
     const category = params.get("category");
     const max = Number(params.get("max"));
     const sort = params.get("sort");
-    Object.assign(shop, { query: cleanQuery(params.get("q")), category: categoryNames.has(category) ? category : "",
+    Object.assign(shop, { query: cleanQuery(params.get("q")), category: categoryNames.has(category) ? category : "", shown: pageSize,
       available: params.get("stock") === "1", price: priceOptions.has(max) ? max : 0,
       sort: Object.hasOwn(sortOptions, sort) ? sort : "relevance" });
   } else {
@@ -123,24 +136,46 @@ function filterMenu(type, label, options, current) {
 }
 function filterControls() {
   const all = [["", "全部商品"], ...categories.map(({id, label}) => [id, label])];
-  return `<div class="shop-filters"><div class="category-nav" role="group" aria-label="商品分类">${all.map(([id, label]) =>
+  return `<aside class="shop-filters" aria-label="选购筛选"><div class="filter-heading"><h3>选购筛选</h3></div>
+    <div class="category-nav" role="group" aria-label="商品分类">${all.map(([id, label]) =>
     `<button type="button" class="category-tab" data-category="${escape(id)}" aria-pressed="${shop.category === id}">${escape(label)}</button>`).join("")}</div>
-    <div class="option-nav" aria-label="筛选与排序"><button type="button" class="available-filter" data-available aria-pressed="${shop.available}"><span aria-hidden="true"></span>仅看现货</button>
-    ${filterMenu("price", shop.price ? priceOptions.get(shop.price) : "价格", [...priceOptions], shop.price)}
-    ${filterMenu("sort", sortOptions[shop.sort], Object.entries(sortOptions), shop.sort)}</div></div>`;
+    <div class="option-nav" aria-label="价格与库存"><button type="button" class="available-filter" data-available aria-pressed="${shop.available}"><span aria-hidden="true"></span>仅看现货</button>
+    ${filterMenu("price", shop.price ? priceOptions.get(shop.price) : "价格区间", [...priceOptions], shop.price)}</div></aside>`;
+}
+function selectedFilters() {
+  const active = [["category", categoryNames.get(shop.category)], ["available", shop.available && "仅看现货"], ["price", shop.price && priceOptions.get(shop.price)]].filter(([, label]) => label);
+  if (!active.length) return "";
+  return `<div class="active-filters" aria-label="当前筛选">${active.map(([key, label]) =>
+    `<button type="button" data-clear-filter="${key}" aria-label="移除筛选 ${escape(label)}">${escape(label)}<span aria-hidden="true">×</span></button>`).join("")}
+    ${active.length > 1 ? '<button type="button" class="clear-all" data-reset-shop>清除筛选</button>' : ""}</div>`;
+}
+function specList(specifications, className, limit) {
+  return `<dl class="${className}">${specifications.slice(0, limit).map(({label, value}) =>
+    `<div><dt>${escape(label)}</dt><dd>${escape(value)}</dd></div>`).join("")}</dl>`;
+}
+function compareButton(product) {
+  const checked = selected.has(product.id);
+  return `<button type="button" class="compare-product" data-compare-item="${escape(product.id)}" aria-label="对比 ${escape(product.name)}" aria-pressed="${checked}">${checked ? "已加入" : "对比"}</button>`;
 }
 function productCard(product) {
-  return `<article class="product-card"><button type="button" class="product-tile" aria-label="查看${escape(product.name)}" data-product="${escape(product.id)}">
-    <span class="photo-frame ${escape(product.category)}">${photo(product)}<span class="stock-tag${product.inStock ? "" : " sold-out"}">${product.inStock ? "现货" : "暂缺"}</span></span>
-    <span class="product-body"><span class="product-meta">${escape(product.brand)} <span aria-hidden="true">·</span> <span class="sku">${escape(product.sku)}</span></span>
-    <strong>${escape(product.name)}</strong><span class="product-price">${price(product.price)}<span class="tile-arrow" aria-hidden="true">↗</span></span></span></button></article>`;
+  const {kind, specifications} = merchandise(product);
+  return `<article class="product-card"><div class="photo-frame ${escape(product.category)}">${photo(product)}</div>
+    <div class="product-body"><p class="product-meta">${escape(product.brand)} <span aria-hidden="true">·</span> ${escape(kind)}</p>
+      <h3><button type="button" class="product-title" data-product="${escape(product.id)}" aria-label="查看${escape(product.name)}">${escape(product.name)}</button></h3>
+      <p class="product-usage">${escape(product.summary)}</p>${specList(specifications, "card-specs", 3)}</div>
+    <div class="product-actions"><div><span class="product-price">${price(product.price)}</span><span class="stock-tag${product.inStock ? "" : " sold-out"}">${product.inStock ? "现货" : "暂缺"}</span></div>
+      ${compareButton(product)}</div></article>`;
 }
 function productsSection(result) {
-  const title = shop.query ? `「${escape(shop.query)}」的搜索结果` : shop.category ? escape(categoryNames.get(shop.category)) : "浏览商品";
+  const title = shop.query ? `「${escape(shop.query)}」搜索结果` : shop.category ? escape(categoryNames.get(shop.category)) : "浏览商品";
   const filtered = shop.category || shop.price || shop.available;
-  return `<section class="catalog" aria-labelledby="results-title"><header class="catalog-header"><h2 id="results-title">${title}</h2><span class="result-count" role="status">${result.total} 件商品</span></header>
-    ${filterControls()}${result.hits.length ? `<div class="product-grid">${result.hits.map(({product}) => productCard(product)).join("")}</div>` :
-      `<div class="empty-search"><span class="search-icon" aria-hidden="true"></span><h3>没有找到符合条件的商品</h3><p>${filtered ? "试试取消分类、价格或现货筛选。" : "试试更短的关键词，或直接输入品名和货号。"}</p><button type="button" data-reset-shop>${filtered ? "清除筛选" : "浏览全部商品"}</button></div>`}</section>`;
+  const visible = result.hits.slice(0, shop.shown);
+  const sortMenu = filterMenu("sort", sortOptions[shop.sort], Object.entries(sortOptions), shop.sort);
+  return `<section class="catalog" aria-labelledby="results-title"><div class="catalog-layout">${filterControls()}
+    <div class="catalog-results"><header class="catalog-header"><div><h2 id="results-title">${title}</h2><span class="result-count" role="status">${result.total} 件商品</span></div>${sortMenu}</header>
+    ${selectedFilters()}${visible.length ? `<div class="product-grid${shop.query ? " is-list" : ""}">${visible.map(({product}) => productCard(product)).join("")}</div>
+      ${visible.length < result.hits.length ? `<button type="button" class="show-products" data-more-products>查看更多商品 <span>已显示 ${visible.length} / ${result.total}</span></button>` : ""}` :
+      `<div class="empty-search"><span class="search-icon" aria-hidden="true"></span><h3>没有找到符合条件的商品</h3><p>${filtered ? "试试取消分类、价格或现货筛选。" : "试试更短的关键词，或直接输入品名和货号。"}</p><button type="button" data-reset-shop>${filtered ? "清除筛选" : "浏览全部商品"}</button></div>`}</div></div></section>`;
 }
 function featureProducts(result) {
   const primary = featured.map(id => result.hits.find(hit => hit.id === id)).filter(Boolean);
@@ -149,11 +184,12 @@ function featureProducts(result) {
 function renderShop() {
   const result = search(products, shop.query, { strategy: "candidate", category: shop.category || undefined,
     priceMax: shop.price || undefined, inStock: shop.available || undefined, sort: shop.sort, limit: products.length });
-  const compact = !!shop.query;
-  const browsingHome = !compact && !shop.category && !shop.price && !shop.available && shop.sort === "relevance";
+  const compact = !!(shop.query || shop.category);
+  const browsingHome = !compact && !shop.price && !shop.available && shop.sort === "relevance";
   app.innerHTML = `<section class="shop-hero${compact ? " compact" : ""}"><div class="shop-hero-copy"><h1>${compact ? "搜索商品" : "桌面好物"}</h1>
     ${compact ? "" : '<p>键鼠、照明、充电与桌面整理配件。</p>'}${shopSearchForm()}${quickQueries()}</div>
     ${compact ? "" : '<div class="hero-photo"><img src="./media/desk.webp" alt="摆放台灯、键盘、鼠标和收纳托盘的木质书桌" width="1200" height="760" fetchpriority="high"></div>'}</section>${productsSection(browsingHome ? featureProducts(result) : result)}`;
+  renderComparisonTray();
 }
 function metricTile(label, baseline, candidate, count = false) {
   const direction = Number.isFinite(baseline) && Number.isFinite(candidate) ? candidate - baseline : null;
@@ -220,16 +256,20 @@ function renderLab() {
 function render() {
   if (mode === "evaluation") renderLab();
   else renderShop();
+  if (mode === "evaluation") renderComparisonTray();
   syncHeader();
 }
 function restoreControl(selector, scrollTop = null) {
   if (scrollTop !== null) document.querySelector("#case-list").scrollTop = scrollTop;
   document.querySelector(selector)?.focus({preventScroll: true});
 }
-function updateShop(change, control) {
+function updateShop(change, control, keepResults = false) {
+  const categoryScroll = app.querySelector(".category-nav")?.scrollLeft || 0;
   change();
+  if (!keepResults) shop.shown = pageSize;
   rememberRoute();
   renderShop();
+  app.querySelector(".category-nav").scrollLeft = categoryScroll;
   if (control) restoreControl(control);
 }
 function shopQuery(query) {
@@ -245,15 +285,62 @@ function updateLab(change, control, preserveList = false) {
   renderLab();
   restoreControl(control, listTop);
 }
+function renderComparisonTray() {
+  const items = [...selected].map(id => catalog.get(id));
+  comparisonTray.hidden = mode !== "shop" || !items.length;
+  document.body.classList.toggle("has-compare-tray", !comparisonTray.hidden);
+  if (comparisonTray.hidden) {
+    comparisonTray.replaceChildren();
+    return;
+  }
+  const ready = items.length >= 2;
+  comparisonTray.innerHTML = `<div class="compare-tray-inner"><div class="compare-selection"><b>已选 ${items.length} / ${compareLimit} 件</b><div class="compare-tags">
+    ${items.map(product => `<button type="button" data-compare-item="${escape(product.id)}" data-remove-item aria-label="移除 ${escape(product.name)}"><span>${escape(product.name)}</span><span aria-hidden="true">×</span></button>`).join("")}</div><p id="compare-status" role="status"></p></div>
+    <button type="button" class="open-comparison" data-open-comparison${ready ? "" : " disabled"}>${ready ? "查看对比" : "再选一件"}</button></div>`;
+}
+function toggleComparison(id) {
+  const product = catalog.get(id);
+  if (!product) return;
+  const first = catalog.get(selected.values().next().value);
+  if (!selected.has(id) && (first && first.photo !== product.photo || selected.size >= compareLimit)) {
+    const status = document.querySelector(".product-dialog[open] .sheet-notice") || comparisonTray.querySelector("#compare-status");
+    if (status) status.textContent = selected.size >= compareLimit ? "最多对比 3 件，请先移除一件。" : "请选择同类商品，方便核对相同规格。";
+    return;
+  }
+  if (selected.has(id)) selected.delete(id);
+  else selected.add(id);
+  const sheetNotice = dialog.querySelector(".sheet-notice");
+  if (sheetNotice) sheetNotice.textContent = "";
+  for (const control of document.querySelectorAll(`[data-compare-item="${CSS.escape(id)}"]:not([data-remove-item])`)) {
+    control.setAttribute("aria-pressed", String(selected.has(id)));
+    control.textContent = selected.has(id) ? "已加入" : "对比";
+  }
+  renderComparisonTray();
+}
+function showComparison() {
+  const items = [...selected].map(id => catalog.get(id));
+  if (items.length < 2) return;
+  const specifications = items.map(product => new Map(merchandise(product).specifications.map(({label, value}) => [label, value])));
+  const keys = [...new Set(specifications.flatMap(spec => [...spec.keys()]))];
+  const specificationRows = keys.map(key => `<tr><th scope="row">${escape(key)}</th>${specifications.map(spec => `<td>${escape(spec.get(key) || "—")}</td>`).join("")}</tr>`).join("");
+  comparisonDialog.innerHTML = `<div class="comparison-sheet"><header class="comparison-heading"><h2 id="comparison-title">商品规格对比</h2><button type="button" class="close-dialog" data-close aria-label="关闭商品对比">×</button></header>
+    <table class="comparison-table"><thead><tr><th scope="col">规格</th>${items.map(product => `<th scope="col"><div class="comparison-image">${photo(product)}</div><span>${escape(product.name)}</span><small class="sku">${escape(product.sku)}</small></th>`).join("")}</tr></thead>
+    <tbody><tr><th scope="row">价格</th>${items.map(product => `<td>${price(product.price)}</td>`).join("")}</tr>
+    <tr><th scope="row">库存</th>${items.map(product => `<td>${product.inStock ? "现货" : "暂缺"}</td>`).join("")}</tr>${specificationRows}</tbody></table></div>`;
+  comparisonDialog.showModal();
+  comparisonDialog.querySelector("[data-close]").focus();
+}
 function showProduct(id, trigger) {
   const product = catalog.get(id);
   if (!product) return;
+  const {kind, specifications} = merchandise(product);
   dialogTrigger = trigger;
   dialog.innerHTML = `<div class="product-sheet"><button type="button" class="close-dialog" aria-label="关闭商品详情" data-close>×</button>
-    <div class="photo-frame ${escape(product.category)}">${photo(product)}</div><div class="sheet-copy"><p class="product-meta">${escape(product.brand)} · <span class="sku">${escape(product.sku)}</span></p>
-    <h2 id="product-title">${escape(product.name)}</h2><p class="sheet-price">${price(product.price)}</p><p class="sheet-summary">${escape(product.summary)}</p>
-    ${(product.attributes || []).length ? `<ul class="attributes">${product.attributes.map(value => `<li>${escape(value)}</li>`).join("")}</ul>` : ""}
-    <p class="sheet-stock">${product.inStock ? "现货" : "暂时无货"}</p></div></div>`;
+    <figure class="sheet-visual"><div class="photo-frame ${escape(product.category)}">${photo(product)}</div><figcaption>商品图为示意</figcaption></figure>
+    <div class="sheet-copy"><p class="product-meta">${escape(product.brand)} · ${escape(kind)} · <span class="sku">${escape(product.sku)}</span></p>
+    <h2 id="product-title">${escape(product.name)}</h2><p class="sheet-summary">${escape(product.summary)}</p>
+    <div class="sheet-offer"><div><p class="sheet-price">${price(product.price)}</p><p class="sheet-stock">${product.inStock ? "现货" : "暂时无货"}</p></div>${compareButton(product)}</div><p class="sheet-notice" role="status"></p>
+    <section class="sheet-facts" aria-label="商品规格"><h3>商品规格</h3>${specList(specifications, "sheet-specs", specifications.length)}</section></div></div>`;
   dialog.showModal();
   dialog.querySelector("[data-close]").focus();
 }
@@ -292,6 +379,16 @@ app.addEventListener("click", event => {
   else if (priceChoice !== undefined) updateShop(() => { shop.price = Number(priceChoice); }, "#price-menu");
   else if (sort) updateShop(() => { shop.sort = sort; }, "#sort-menu");
   else if (product) showProduct(product, button);
+  else if (button.dataset.clearFilter) {
+    const key = button.dataset.clearFilter;
+    const defaults = {category: "", available: false, price: 0};
+    if (Object.hasOwn(defaults, key)) updateShop(() => { shop[key] = defaults[key]; }, "#sort-menu");
+  }
+  else if (button.hasAttribute("data-more-products")) {
+    const previous = shop.shown;
+    updateShop(() => { shop.shown += pageSize; }, null, true);
+    app.querySelectorAll("[data-product]")[previous]?.focus({preventScroll: true});
+  }
   else if (button.hasAttribute("data-reset-shop")) {
     if (shop.category || shop.available || shop.price) updateShop(() => { Object.assign(shop, {category: "", available: false, price: 0}); }, '[data-category=""]');
     else shopQuery("");
@@ -305,6 +402,16 @@ app.addEventListener("click", event => {
   else if (button.hasAttribute("data-export")) downloadReport();
 });
 document.addEventListener("click", event => {
+  const compareControl = event.target.closest("[data-compare-item]");
+  if (compareControl) {
+    toggleComparison(compareControl.dataset.compareItem);
+    if (compareControl.hasAttribute("data-remove-item")) {
+      const removedId = compareControl.dataset.compareItem;
+      const next = comparisonTray.querySelector("[data-remove-item]") || app.querySelector(`[data-compare-item="${CSS.escape(removedId)}"]`) || document.querySelector("#shop-query");
+      next?.focus({preventScroll: true});
+    }
+  }
+  if (event.target.closest("[data-open-comparison]")) showComparison();
   for (const menu of document.querySelectorAll(".filter-menu[open]")) if (!menu.contains(event.target)) menu.open = false;
 });
 document.addEventListener("keydown", event => {
@@ -312,12 +419,16 @@ document.addEventListener("keydown", event => {
   const menu = document.querySelector(".filter-menu[open]");
   if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
 });
-dialog.addEventListener("click", event => {
-  if (event.target === dialog || event.target.closest("[data-close]")) dialog.close();
-});
+for (const sheet of [dialog, comparisonDialog]) {
+  sheet.addEventListener("click", event => {
+    if (event.target === sheet || event.target.closest("[data-close]")) sheet.close();
+  });
+}
 dialog.addEventListener("close", () => dialogTrigger?.focus({preventScroll: true}));
+comparisonDialog.addEventListener("close", () => comparisonTray.querySelector("[data-open-comparison]")?.focus({preventScroll: true}));
 window.addEventListener("hashchange", () => {
   if (dialog.open) dialog.close();
+  if (comparisonDialog.open) comparisonDialog.close();
   readRoute();
   render();
   window.scrollTo(0, 0);

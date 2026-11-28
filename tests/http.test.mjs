@@ -4,6 +4,7 @@ import test from "node:test";
 import { benchmark, categories, products } from "../catalog.mjs";
 import { evaluate, search } from "../engine.mjs";
 import { startServer } from "../server.mjs";
+import { merchandise } from "../static/merchandising.mjs";
 
 async function service(t) {
   const server = startServer({ port: 0 });
@@ -50,5 +51,23 @@ test("site assets are served with the proper types", async (t) => {
   assert.equal(media.status, 200);
   assert.equal(media.headers.get("Content-Type"), "image/webp");
   assert.equal(await media.text(), "");
+  const specs = await fetch(base + "/merchandising.mjs", { method: "HEAD" });
+  assert.equal(specs.status, 200);
+  assert.match(specs.headers.get("Content-Type"), /^text\/javascript/);
+  const illustration = await fetch(base + "/media/lt-301.webp", { method: "HEAD" });
+  assert.equal(illustration.status, 200);
   assert.equal((await fetch(base + "/package.json")).status, 404);
+});
+
+test("listed product specs distinguish models with the same category and photo type", () => {
+  for (const product of products) {
+    const { kind, specifications } = merchandise(product);
+    assert(kind && specifications.length >= 2, product.id);
+    assert.equal(new Set(specifications.map(row => row.label)).size, specifications.length, product.id);
+    assert(specifications.every(({ label, value }) => label.trim() && value.trim()), product.id);
+  }
+  for (const [id, length] of [["light-bar-pro", 48], ["light-bar-mini", 36], ["wireless-light-bar", 52]]) {
+    const {specifications} = merchandise(products.find(product => product.id === id));
+    assert(specifications.some(({value}) => value === `${length} cm`), id);
+  }
 });

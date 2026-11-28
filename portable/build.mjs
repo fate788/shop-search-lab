@@ -4,8 +4,9 @@ import { dirname, resolve } from "node:path";
 const output = resolve(process.argv[2] || "dist/index.html");
 const read = (path) => readFile(new URL(path, import.meta.url), "utf8");
 const moduleUrl = (code) => "data:text/javascript;base64," + Buffer.from(code.replaceAll("\r\n", "\n")).toString("base64");
-const [catalog, engine, app, stylesheet, html] = await Promise.all([
-  read("../catalog.mjs"), read("../engine.mjs"), read("../static/app.mjs"), read("../static/styles.css"), read("../static/index.html")
+const [catalog, engine, merchandising, app, stylesheet, html] = await Promise.all([
+  read("../catalog.mjs"), read("../engine.mjs"), read("../static/merchandising.mjs"),
+  read("../static/app.mjs"), read("../static/styles.css"), read("../static/index.html")
 ]);
 
 function inlineImport(code, pathname, destination) {
@@ -14,7 +15,12 @@ function inlineImport(code, pathname, destination) {
 
 const catalogUrl = moduleUrl(catalog);
 const engineUrl = moduleUrl(inlineImport(engine, "./catalog.mjs", catalogUrl));
-const appUrl = moduleUrl(inlineImport(inlineImport(app, "../catalog.mjs", catalogUrl), "../engine.mjs", engineUrl));
+const appModules = [
+  ["../catalog.mjs", catalogUrl],
+  ["../engine.mjs", engineUrl],
+  ["./merchandising.mjs", moduleUrl(merchandising)]
+];
+const appUrl = moduleUrl(appModules.reduce((code, [path, url]) => inlineImport(code, path, url), app));
 const styles = /<link\b[^>]*href=["'](?:\.\/)?styles\.css["'][^>]*>/iu;
 const script = /<script\b[^>]*src=["'](?:\.\/)?app\.mjs["'][^>]*>\s*<\/script>/iu;
 const policy = "default-src 'none'; style-src 'unsafe-inline'; script-src data:; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'";

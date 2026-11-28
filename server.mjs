@@ -9,6 +9,7 @@ import { evaluate, search } from "./engine.mjs";
 const siteFiles = new Map([
   ["/", "static/index.html"], ["/index.html", "static/index.html"],
   ["/styles.css", "static/styles.css"], ["/app.mjs", "static/app.mjs"],
+  ["/merchandising.mjs", "static/merchandising.mjs"],
   ["/catalog.mjs", "catalog.mjs"], ["/engine.mjs", "engine.mjs"]
 ]);
 const types = { html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", mjs: "text/javascript; charset=utf-8", webp: "image/webp" };
@@ -85,7 +86,7 @@ export function startServer({ port = 8818 } = {}) {
         const expandAliases = flag(searchParams, "expandAliases", true);
         json(response, 200, evaluate(products, benchmark, { k, expandAliases }), head);
       } else {
-        const file = siteFiles.get(pathname) || (/^\/media\/[a-z][a-z-]*\.webp$/.test(pathname) ? `static${pathname}` : "");
+        const file = siteFiles.get(pathname) || (/^\/media\/[a-z][a-z0-9-]*\.webp$/.test(pathname) ? `static${pathname}` : "");
         if (!file) {
           json(response, 404, { error: "没有找到这个页面。" }, head);
           return;
