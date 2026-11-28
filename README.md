@@ -2,15 +2,15 @@
 
 桌面办公用品商店配套的搜索实验台。顾客按品名、型号或用途搜商品。运营用固定查询和逐商品相关性分级对照基础检索和候选排序，找出搜不到、排错了以及调整后变差的查询。
 
-[打开顾客端](https://fate788.github.io/personal-blog/demos/searchlab/index.html?v=1.1) · [打开排序评测](https://fate788.github.io/personal-blog/demos/searchlab/index.html?v=1.1#evaluation) · [博客作品页](https://fate788.github.io/personal-blog/projects/searchlab/index.html)
+[打开顾客端](https://fate788.github.io/personal-blog/demos/searchlab/index.html?v=1.2) · [打开排序评测](https://fate788.github.io/personal-blog/demos/searchlab/index.html?v=1.2#evaluation) · [博客作品页](https://fate788.github.io/personal-blog/projects/searchlab/index.html)
 
 ![桌面商店搜索实屏](docs/preview.webp)
 
 ## 两分钟体验
 
-1. 在商店搜索「屏幕挂灯」，直接在搜索结果中看清三款商品的长度和调光方式。按需追加分类、价格或库存筛选。
-2. 在两三件同类商品上点「对比」，再打开对比表，把规格、价格和库存放到同一张表。点商品名称可看完整规格。
-3. 打开「排序评测」，从查询列表选择一行，左右对照前五个结果。切换同义词扩展，再下载 CSV 留存实验结果。
+1. 在商店输入「屏幕」，从建议里选择「屏幕挂灯」。搜索结果可按类目、价格或库存过滤，三款挂灯的规格可以直接比较。
+2. 从商品卡或详情页把现货商品加入购物袋。打开购物袋可增减数量、移除商品和核对合计。演示购物袋保存在当前浏览器。
+3. 点击「对照这个搜索词」，立即看同一词在两套检索下的前五件商品。固定样例评测还支持切换同义词扩展和下载 CSV。
 
 ## 本地启动
 
@@ -43,4 +43,4 @@ nDCG@5 同时考虑前五个结果的位置与相关程度。MRR@5 计算前五�
 
 参考了 Elasticsearch 对固定查询集合、相关性分级及排序指标的组织方式，以及 Algolia 的零结果分析和同义词配置工作流。 [Elasticsearch 排序评测](https://www.elastic.co/docs/reference/elasticsearch/rest-apis/search-rank-eval) · [Algolia 零结果优化](https://www.algolia.com/ecommerce-merchandising-playbook/null-results-optimization)
 
-商店列表参考了在商品卡直接提供品类参数的可用性研究。鼠标、键盘、充电器和挂灯分别采用各自的参数顺序。 [Baymard 商品列表研究](https://baymard.com/research-articles/product-listing-information)
+商店列表、输入建议和加购反馈参考了成熟电商的场景与可用性研究。鼠标、键盘、充电器和挂灯分别采用各自的参数顺序。 [Target 商品搜索](https://www.target.com/s?searchTerm=desk+lamp) · [Baymard 搜索建议](https://baymard.com/research-articles/autocomplete-design) · [Baymard 加购反馈](https://baymard.com/ecommerce-design-examples/added-to-cart-confirmation)

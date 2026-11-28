@@ -1,11 +1,17 @@
 import { products, categories, benchmark } from "../catalog.mjs";
 import { search, evaluate } from "../engine.mjs";
 import { merchandise } from "./merchandising.mjs";
+import { createShoppingBag, shoppingBagStorageKey } from "./shopping-bag.mjs";
+import { mountShoppingBag } from "./bag-view.mjs";
+import { mountSearchSuggestions } from "./search-suggestions.mjs";
 
 const app = document.querySelector("#app");
 const dialog = document.querySelector("#product-dialog");
 const comparisonDialog = document.querySelector("#comparison-dialog");
 const comparisonTray = document.querySelector("#compare-tray");
+const shoppingBagDialog = document.querySelector("#bag-dialog");
+const bagButton = document.querySelector("#open-bag");
+const bagToast = document.querySelector("#bag-toast");
 const catalog = new Map(products.map(product => [product.id, product]));
 const categoryNames = new Map(categories.map(category => [category.id, category.label]));
 const formatMoney = new Intl.NumberFormat("zh-CN", { maximumFractionDigits: 2 });
@@ -14,7 +20,14 @@ const priceOptions = new Map([[0, "不限价格"], [99, "¥99 以内"], [199, "�
 const grades = ["未标注", "部分相关", "相关", "高度相关"];
 const outcomes = { all: "全部", improved: "提升", declined: "下降", unchanged: "持平", unjudged: "无标注", "more-unrelated": "多出未标注" };
 const preferredQueries = ["屏幕挂灯", "氮化镓", "鼠标垫", "笔记本支架"];
+const departments = {
+  input: ["键鼠装备", "机械键盘、鼠标和腕托"],
+  desk: ["桌面收纳", "桌垫、理线和支架"],
+  power: ["充电与连接", "充电器、线材和扩展坞"],
+  lighting: ["照明与计时", "挂灯、台灯和计时器"]
+};
 const featured = ["felt-mat", "k75", "gan65-dual", "basic-desk-lamp"];
+const refreshedPictures = new Set(["DS-101", "KB-201", "PW-201", "LT-304"]);
 const illustratedSkus = new Set([
   "KB-201", "KB-202", "KB-203", "KB-206", "KB-208", "KB-209", "KB-214",
   "DS-101", "DS-102", "DS-103", "DS-104", "DS-105", "DS-106", "DS-107", "DS-108", "DS-109", "DS-110", "DS-111", "DS-113", "DS-114",
@@ -25,9 +38,10 @@ const compareLimit = 3;
 const selected = new Set();
 const reports = new Map();
 const shop = { query: "", category: "", available: false, price: 0, sort: "relevance", shown: pageSize };
-const lab = { selected: "", outcome: "all", expandAliases: true };
+const lab = { selected: "", outcome: "all", expandAliases: true, inspect: "" };
 let mode = "shop";
 let dialogTrigger;
+let bagToastTimer;
 
 function escape(value) {
   return String(value ?? "").replace(/[&<>"']/gu, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
@@ -48,7 +62,7 @@ function photo(product) {
   const specific = illustratedSkus.has(product.sku);
   const file = specific ? product.sku.toLowerCase() : product.photo;
   if (!/^[a-z][a-z0-9-]*$/u.test(file || "")) return `<span class="photo-placeholder" aria-hidden="true">${escape(categoryNames.get(product.category))}</span>`;
-  return `<img src="./media/${file}.webp" alt="" width="310" height="310" decoding="async">${specific ? "" : '<small class="image-note">品类示意</small>'}`;
+  return `<img src="./media/${file}.webp${refreshedPictures.has(product.sku) ? "?v=1.2" : ""}" alt="" width="310" height="310" decoding="async">${specific ? "" : '<small class="image-note">品类示意</small>'}`;
 }
 function report() {
   if (!reports.has(lab.expandAliases)) reports.set(lab.expandAliases, evaluate(products, benchmark, { k: 5, expandAliases: lab.expandAliases }));
@@ -78,6 +92,7 @@ function routeLink(view) {
     if (lab.selected && lab.selected !== sampleCase(report().cases)?.id) params.set("q", lab.selected);
     if (lab.outcome !== "all") params.set("outcome", lab.outcome);
     if (!lab.expandAliases) params.set("aliases", "0");
+    if (lab.inspect) params.set("inspect", lab.inspect);
   }
   return `#${view}${params.size ? `?${params}` : ""}`;
 }
@@ -89,6 +104,8 @@ function syncHeader() {
   const home = routeLink("shop");
   document.querySelector(".identity").href = home;
   document.querySelector(".footer-name").href = home;
+  bagButton.hidden = isLab;
+  if (isLab) bagToast.hidden = true;
   document.querySelector("#footer-note").textContent = isLab ? "评测查询与相关性标注为演示样例" : "示例商品、价格与库存 · 商品图片为示意";
   for (const link of document.querySelectorAll(".mode-nav [data-mode]")) {
     link.href = routeLink(link.dataset.mode);
@@ -113,6 +130,7 @@ function readRoute() {
       sort: Object.hasOwn(sortOptions, sort) ? sort : "relevance" });
   } else {
     lab.expandAliases = params.get("aliases") !== "0";
+    lab.inspect = cleanQuery(params.get("inspect"));
     const requested = params.get("q");
     lab.outcome = Object.hasOwn(outcomes, params.get("outcome")) ? params.get("outcome") : "all";
     lab.selected = report().cases.find(entry => entry.id === requested || entry.query === requested)?.id || "";
@@ -121,8 +139,8 @@ function readRoute() {
 }
 function shopSearchForm() {
   return `<form class="shop-search" id="shop-search" role="search"><label class="visually-hidden" for="shop-query">商品搜索词</label>
-    <span class="search-icon" aria-hidden="true"></span><input id="shop-query" name="q" type="search" maxlength="100" placeholder="品名、品牌或货号" autocomplete="off" value="${escape(shop.query)}">
-    <button type="submit">搜索商品</button></form>`;
+    <span class="search-icon" aria-hidden="true"></span><input id="shop-query" name="q" type="search" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="shop-suggestions" maxlength="100" placeholder="搜索商品、品牌或型号" autocomplete="off" value="${escape(shop.query)}">
+    <button type="submit">搜索</button><div id="shop-suggestions" class="search-suggestions" role="listbox" aria-label="搜索建议" hidden></div></form>`;
 }
 function quickQueries() {
   return `<div class="search-samples"><span>试搜</span>${preferredQueries.map(query =>
@@ -157,22 +175,26 @@ function compareButton(product) {
   const checked = selected.has(product.id);
   return `<button type="button" class="compare-product" data-compare-item="${escape(product.id)}" aria-label="对比 ${escape(product.name)}" aria-pressed="${checked}">${checked ? "已加入" : "对比"}</button>`;
 }
+function bagAction(product, className = "") {
+  return `<button type="button" class="add-bag ${className}" data-add-bag="${escape(product.id)}"${product.inStock ? "" : " disabled"}>${product.inStock ? "加入购物袋" : "暂时缺货"}</button>`;
+}
 function productCard(product) {
   const {kind, specifications} = merchandise(product);
   return `<article class="product-card"><div class="photo-frame ${escape(product.category)}">${photo(product)}</div>
     <div class="product-body"><p class="product-meta">${escape(product.brand)} <span aria-hidden="true">·</span> ${escape(kind)}</p>
       <h3><button type="button" class="product-title" data-product="${escape(product.id)}" aria-label="查看${escape(product.name)}">${escape(product.name)}</button></h3>
       <p class="product-usage">${escape(product.summary)}</p>${specList(specifications, "card-specs", 3)}</div>
-    <div class="product-actions"><div><span class="product-price">${price(product.price)}</span><span class="stock-tag${product.inStock ? "" : " sold-out"}">${product.inStock ? "现货" : "暂缺"}</span></div>
-      ${compareButton(product)}</div></article>`;
+    <div class="product-actions"><div class="product-offer"><span class="product-price">${price(product.price)}</span><span class="stock-tag${product.inStock ? "" : " sold-out"}">${product.inStock ? "现货" : "暂缺"}</span></div>
+      <div class="product-ctas">${compareButton(product)}${bagAction(product)}</div></div></article>`;
 }
 function productsSection(result) {
   const title = shop.query ? `「${escape(shop.query)}」搜索结果` : shop.category ? escape(categoryNames.get(shop.category)) : "浏览商品";
   const filtered = shop.category || shop.price || shop.available;
   const visible = result.hits.slice(0, shop.shown);
   const sortMenu = filterMenu("sort", sortOptions[shop.sort], Object.entries(sortOptions), shop.sort);
+  const replay = shop.query ? `<a class="query-replay" href="#evaluation?${new URLSearchParams({inspect:shop.query})}">对照这个搜索词 ↗</a>` : "";
   return `<section class="catalog" aria-labelledby="results-title"><div class="catalog-layout">${filterControls()}
-    <div class="catalog-results"><header class="catalog-header"><div><h2 id="results-title">${title}</h2><span class="result-count" role="status">${result.total} 件商品</span></div>${sortMenu}</header>
+    <div class="catalog-results"><header class="catalog-header"><div><h2 id="results-title">${title}</h2><span class="result-count" role="status">${result.total} 件商品</span></div><div class="catalog-tools">${replay}${sortMenu}</div></header>
     ${selectedFilters()}${visible.length ? `<div class="product-grid${shop.query ? " is-list" : ""}">${visible.map(({product}) => productCard(product)).join("")}</div>
       ${visible.length < result.hits.length ? `<button type="button" class="show-products" data-more-products>查看更多商品 <span>已显示 ${visible.length} / ${result.total}</span></button>` : ""}` :
       `<div class="empty-search"><span class="search-icon" aria-hidden="true"></span><h3>没有找到符合条件的商品</h3><p>${filtered ? "试试取消分类、价格或现货筛选。" : "试试更短的关键词，或直接输入品名和货号。"}</p><button type="button" data-reset-shop>${filtered ? "清除筛选" : "浏览全部商品"}</button></div>`}</div></div></section>`;
@@ -181,14 +203,19 @@ function featureProducts(result) {
   const primary = featured.map(id => result.hits.find(hit => hit.id === id)).filter(Boolean);
   return { ...result, hits: [...primary, ...result.hits.filter(hit => !featured.includes(hit.id))] };
 }
+function departmentShelf() {
+  return `<section class="department-shelf" aria-labelledby="departments-title"><div class="department-heading"><h2 id="departments-title">按用途选购</h2></div>
+    <div class="department-grid">${Object.entries(departments).map(([id, [label, description]]) => `<button type="button" class="department-tile" data-shop-department="${id}">
+      <img src="./media/department-${id}.webp" alt="" width="580" height="425" decoding="async"><span><strong>${label}</strong><small>${description}</small></span><span class="department-arrow" aria-hidden="true">↗</span></button>`).join("")}</div></section>`;
+}
 function renderShop() {
   const result = search(products, shop.query, { strategy: "candidate", category: shop.category || undefined,
     priceMax: shop.price || undefined, inStock: shop.available || undefined, sort: shop.sort, limit: products.length });
   const compact = !!(shop.query || shop.category);
   const browsingHome = !compact && !shop.price && !shop.available && shop.sort === "relevance";
-  app.innerHTML = `<section class="shop-hero${compact ? " compact" : ""}"><div class="shop-hero-copy"><h1>${compact ? "搜索商品" : "桌面好物"}</h1>
-    ${compact ? "" : '<p>键鼠、照明、充电与桌面整理配件。</p>'}${shopSearchForm()}${quickQueries()}</div>
-    ${compact ? "" : '<div class="hero-photo"><img src="./media/desk.webp" alt="摆放台灯、键盘、鼠标和收纳托盘的木质书桌" width="1200" height="760" fetchpriority="high"></div>'}</section>${productsSection(browsingHome ? featureProducts(result) : result)}`;
+  app.innerHTML = `<section class="shop-hero${compact ? " compact" : ""}"><div class="shop-hero-copy"><h1>${compact ? "搜索商品" : "给桌面换个样子"}</h1>
+    ${compact ? "" : '<p>选一副顺手的键鼠、一盏合适的灯，布置自己的工位。</p>'}${shopSearchForm()}${quickQueries()}</div>
+    ${compact ? "" : '<div class="hero-photo"><img src="./media/hero-red.webp" alt="朱红色桌面上摆放浅色机械键盘、鼠标和台灯" width="1536" height="1024" fetchpriority="high"></div>'}</section>${browsingHome ? departmentShelf() : ""}${productsSection(browsingHome ? featureProducts(result) : result)}`;
   renderComparisonTray();
 }
 function metricTile(label, baseline, candidate, count = false) {
@@ -241,6 +268,16 @@ function caseDetail(dataset) {
     <h2 id="case-title" tabindex="-1">${escape(entry.query)}</h2></div><a class="try-query" href="#shop?${new URLSearchParams({q: entry.query})}">在商店里试搜 <span aria-hidden="true">↗</span></a></header>
     ${entry.note ? `<p class="case-note">${escape(entry.note)}</p>` : ""}${entry.moreUnrelated ? `<p class="case-warning">候选前五位多出 ${entry.candidate.falsePositives - entry.baseline.falsePositives} 件未标注商品。</p>` : ""}<div class="rank-pair">${rankedResults(entry, "baseline")}${rankedResults(entry, "candidate")}</div>${expectedResults(entry)}</section>`;
 }
+function replaySection() {
+  const panels = lab.inspect ? [["baseline", "原词基线"], ["candidate", "候选方案"]].map(([strategy, label]) => {
+    const {total, hits} = search(products, lab.inspect, {strategy, limit:5, expandAliases:lab.expandAliases});
+    return `<section class="rank-panel ${strategy}"><header class="rank-heading"><h3>${label}</h3><span class="rank-size">${total} 件</span></header>
+      ${hits.length ? `<ol class="rank-list">${hits.map(({product, rank, expanded}) => `<li><span class="rank-number">${rank}</span><div class="rank-copy"><strong>${escape(product.name)}</strong><small class="sku">${escape(product.sku)}</small>${documentSignals({expanded})}</div></li>`).join("")}</ol>` : '<p class="rank-empty">没有召回商品</p>'}</section>`;
+  }).join("") : "";
+  return `<section class="query-inspector" aria-labelledby="inspector-title"><div><h2 id="inspector-title">自定义搜索对照</h2><p>按全目录比较前五位。这些搜索词只用于查看命中，不计入固定评测。</p></div>
+    <form id="inspect-query"><label class="visually-hidden" for="inspect-input">要对照的搜索词</label><input id="inspect-input" name="q" type="search" maxlength="100" placeholder="输入任意商品搜索词" value="${escape(lab.inspect)}" required><button type="submit">运行对照</button></form>
+    ${panels ? `<div class="rank-pair inspector-results" data-inspector-results>${panels}</div>` : ""}</section>`;
+}
 function renderLab() {
   const dataset = report();
   const { baseline, candidate, judged, queries, improved, declined, moreUnrelated } = dataset.totals;
@@ -250,6 +287,7 @@ function renderLab() {
     <button class="experiment-switch" type="button" data-aliases role="switch" aria-checked="${lab.expandAliases}" aria-label="候选同义词扩展"><span aria-hidden="true"></span><b>${lab.expandAliases ? "已开启" : "已关闭"}</b></button></section>
     <div class="metric-grid" aria-label="评测指标">${metricTile("nDCG@5", baseline.ndcg, candidate.ndcg)}${metricTile("MRR@5", baseline.mrr, candidate.mrr)}${metricTile("无结果查询", baseline.zeroResults, candidate.zeroResults, true)}</div>
     <p class="evaluation-context">${queries} 条查询，${judged} 条计入相关性指标 <span>·</span> ${improved} 条提升，${declined} 条下降，${moreUnrelated} 条多出未标注商品</p>
+    ${replaySection()}
     <div class="evaluation-grid">${caseQueryList(dataset)}${caseDetail(dataset)}</div>
     <details class="metric-help"><summary>指标口径<span class="chevron" aria-hidden="true"></span></summary><p>nDCG@5 衡量前五位商品的分级相关性和位置。MRR@5 计算前五位中首个有相关性标注商品的倒数排名。无相关商品标注的查询不计入这两项均值，仍检查其是否返回结果。</p></details></div>`;
 }
@@ -339,10 +377,42 @@ function showProduct(id, trigger) {
     <figure class="sheet-visual"><div class="photo-frame ${escape(product.category)}">${photo(product)}</div><figcaption>商品图为示意</figcaption></figure>
     <div class="sheet-copy"><p class="product-meta">${escape(product.brand)} · ${escape(kind)} · <span class="sku">${escape(product.sku)}</span></p>
     <h2 id="product-title">${escape(product.name)}</h2><p class="sheet-summary">${escape(product.summary)}</p>
-    <div class="sheet-offer"><div><p class="sheet-price">${price(product.price)}</p><p class="sheet-stock">${product.inStock ? "现货" : "暂时无货"}</p></div>${compareButton(product)}</div><p class="sheet-notice" role="status"></p>
+    <div class="sheet-offer"><div><p class="sheet-price">${price(product.price)}</p><p class="sheet-stock">${product.inStock ? "现货" : "暂时无货"}</p></div><div class="product-ctas">${compareButton(product)}${bagAction(product, "detail-add-bag")}</div></div>
+    <p class="sheet-notice" role="status"></p><div class="sheet-bag-result" hidden><p class="sheet-bag-message" role="status"></p><button type="button" data-view-bag>查看购物袋</button></div>
     <section class="sheet-facts" aria-label="商品规格"><h3>商品规格</h3>${specList(specifications, "sheet-specs", specifications.length)}</section></div></div>`;
   dialog.showModal();
   dialog.querySelector("[data-close]").focus();
+}
+const bag = createShoppingBag(products);
+const bagView = mountShoppingBag({dialog:shoppingBagDialog, bag, photo, onChange:syncBagCount});
+
+function syncBagCount() {
+  const count = bag.count();
+  document.querySelector("#bag-count").textContent = count;
+  bagButton.setAttribute("aria-label", `购物袋，${count} 件商品`);
+}
+function addToBag(id) {
+  const result = bag.add(id);
+  if (result.ok) syncBagCount();
+  const item = catalog.get(id);
+  const message = result.ok ? `${item.name}已加入购物袋` : result.message;
+  if (dialog.open) {
+    const feedback = dialog.querySelector(".sheet-bag-result");
+    feedback.hidden = false;
+    feedback.querySelector(".sheet-bag-message").textContent = message;
+    feedback.querySelector("[data-view-bag]").hidden = !result.ok;
+    return;
+  }
+  clearTimeout(bagToastTimer);
+  bagToast.hidden = false;
+  document.querySelector("#bag-toast-message").textContent = message;
+  bagToast.querySelector("[data-view-bag]").hidden = !result.ok;
+  bagToastTimer = setTimeout(() => { bagToast.hidden = true; }, 6000);
+}
+function openBag() {
+  if (dialog.open) dialog.close();
+  bagToast.hidden = true;
+  bagView.open(bagButton);
 }
 function csvField(value) {
   let text = String(value ?? "");
@@ -365,15 +435,24 @@ function downloadReport() {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 app.addEventListener("submit", event => {
-  if (event.target.id !== "shop-search") return;
-  event.preventDefault();
-  shopQuery(new FormData(event.target).get("q"));
+  if (event.target.id === "shop-search") {
+    event.preventDefault();
+    shopQuery(new FormData(event.target).get("q"));
+  } else if (event.target.id === "inspect-query") {
+    event.preventDefault();
+    const value = cleanQuery(new FormData(event.target).get("q"));
+    if (value) updateLab(() => { lab.inspect = value; }, "#inspect-input");
+  }
 });
 app.addEventListener("click", event => {
   const button = event.target.closest("button");
   if (!button) return;
   const { quickQuery, category, price: priceChoice, sort, product, outcome, case: caseId } = button.dataset;
   if (quickQuery) shopQuery(quickQuery);
+  else if (button.dataset.shopDepartment) {
+    updateShop(() => { shop.category = button.dataset.shopDepartment; }, '[data-category][aria-pressed="true"]');
+    app.querySelector(".catalog").scrollIntoView({block:"start"});
+  }
   else if (category !== undefined) updateShop(() => { shop.category = category; }, `[data-category="${CSS.escape(category)}"]`);
   else if (button.hasAttribute("data-available")) updateShop(() => { shop.available = !shop.available; }, "[data-available]");
   else if (priceChoice !== undefined) updateShop(() => { shop.price = Number(priceChoice); }, "#price-menu");
@@ -402,6 +481,9 @@ app.addEventListener("click", event => {
   else if (button.hasAttribute("data-export")) downloadReport();
 });
 document.addEventListener("click", event => {
+  const add = event.target.closest("[data-add-bag]");
+  if (add && !add.disabled) addToBag(add.dataset.addBag);
+  if (event.target.closest("#open-bag,[data-view-bag]")) openBag();
   const compareControl = event.target.closest("[data-compare-item]");
   if (compareControl) {
     toggleComparison(compareControl.dataset.compareItem);
@@ -426,14 +508,27 @@ for (const sheet of [dialog, comparisonDialog]) {
 }
 dialog.addEventListener("close", () => dialogTrigger?.focus({preventScroll: true}));
 comparisonDialog.addEventListener("close", () => comparisonTray.querySelector("[data-open-comparison]")?.focus({preventScroll: true}));
+window.addEventListener("storage", ({key}) => {
+  if ((key === shoppingBagStorageKey || key === null) && bag.reload()) {
+    syncBagCount();
+    if (shoppingBagDialog.open) bagView.refresh();
+  }
+});
 window.addEventListener("hashchange", () => {
   if (dialog.open) dialog.close();
   if (comparisonDialog.open) comparisonDialog.close();
+  if (shoppingBagDialog.open) shoppingBagDialog.close();
   readRoute();
   render();
   window.scrollTo(0, 0);
   app.focus({preventScroll: true});
 });
 document.querySelector(".skip-link").addEventListener("click", event => { event.preventDefault(); app.focus(); });
+mountSearchSuggestions({root:app,
+  terms:[...preferredQueries, "机械键盘", "显示器挂灯", "收线夹", "静音鼠标", "USB-C", "充电器", "台灯", "无线鼠标"],
+  findProducts:query => search(products, query, {limit:3}).hits.map(({product}) => product),
+  onQuery:shopQuery, onProduct:showProduct, categoryName:id => categoryNames.get(id)
+});
+syncBagCount();
 readRoute();
 render();

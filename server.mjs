@@ -10,6 +10,8 @@ const siteFiles = new Map([
   ["/", "static/index.html"], ["/index.html", "static/index.html"],
   ["/styles.css", "static/styles.css"], ["/app.mjs", "static/app.mjs"],
   ["/merchandising.mjs", "static/merchandising.mjs"],
+  ["/shopping-bag.mjs", "static/shopping-bag.mjs"], ["/bag-view.mjs", "static/bag-view.mjs"],
+  ["/search-suggestions.mjs", "static/search-suggestions.mjs"],
   ["/catalog.mjs", "catalog.mjs"], ["/engine.mjs", "engine.mjs"]
 ]);
 const types = { html: "text/html; charset=utf-8", css: "text/css; charset=utf-8", mjs: "text/javascript; charset=utf-8", webp: "image/webp" };
